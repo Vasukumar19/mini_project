@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>SmartTraffic — Control Center</title>
+  <meta name="description" content="Central traffic management controller: all ambulances on real Hyderabad map."/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Roboto+Mono:wght@400;500&display=swap"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="/static/css/controller.css"/>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<!-- ═══════════════════════════ SIDEBAR ═══════════════════════════ -->
+<aside class="sidebar">
+  <!-- View tabs -->
+  <div class="view-tabs">
+    <a class="tab active" href="/">🏙️ Control Center</a>
+    <a class="tab" href="/driver" target="_blank">🚑 Driver View</a>
+  </div>
+
+  <div class="brand">
+    <span class="brand-icon">🚦</span>
+    <div>
+      <div class="brand-name">SmartTraffic</div>
+      <div class="brand-sub">Central Controller — Hyderabad</div>
+    </div>
+  </div>
+
+  <div class="status-row" id="statusRow">
+    <span class="dot" id="statusDot"></span>
+    <span id="statusText">Connecting…</span>
+    <span class="tick-badge" id="tickBadge">T:0</span>
+  </div>
+
+  <!-- Dispatch panel -->
+  <div class="panel">
+    <div class="panel-head">🚑 Dispatch Ambulance</div>
+    <div class="sev-row">
+      <span class="label">Severity</span>
+      <input type="range" id="sevSlider" min="1" max="10" value="8" class="slider"/>
+      <span class="sev-val" id="sevVal">8</span>
+    </div>
+    <button class="btn btn-red" id="btnDispatch" onclick="startDispatchMode()">
+      📍 Click Map to Dispatch
+    </button>
+    <div class="pick-hint" id="pickHint" style="display:none">
+      <span id="pickStep">Click map to set accident origin…</span>
+    </div>
+    <div class="amb-list" id="ambList"></div>
+  </div>
+
+  <!-- Weather -->
+  <div class="panel">
+    <div class="panel-head">🌤 Weather Condition</div>
+    <div class="wx-grid" id="wxGrid">
+      <button class="wx active" data-wx="clear"  onclick="setWeather('clear')">☀️<br/>Clear</button>
+      <button class="wx"        data-wx="rain"   onclick="setWeather('rain')">🌧️<br/>Rain</button>
+      <button class="wx"        data-wx="fog"    onclick="setWeather('fog')">🌫️<br/>Fog</button>
+      <button class="wx"        data-wx="snow"   onclick="setWeather('snow')">❄️<br/>Snow</button>
+      <button class="wx"        data-wx="storm"  onclick="setWeather('storm')">⛈️<br/>Storm</button>
+    </div>
+  </div>
+
+  <!-- Incidents -->
+  <div class="panel">
+    <div class="panel-head">🚧 Incidents</div>
+    <button class="btn btn-orange" onclick="triggerIncident()">⚠️ Trigger Incident</button>
+    <div class="inc-list" id="incList"></div>
+  </div>
+
+  <!-- Speed -->
+  <div class="panel">
+    <div class="panel-head">⚙️ Simulation Speed</div>
+    <div class="sev-row">
+      <input type="range" id="speedSlider" min="0.25" max="4" step="0.25" value="1" class="slider"/>
+      <span class="label" id="speedVal">1×</span>
+    </div>
+  </div>
+
+  <!-- Legend -->
+  <div class="panel">
+    <div class="panel-head">📌 Legend</div>
+    <div class="legend">
+      <div class="leg"><span class="dot-leg red"></span>Ambulance</div>
+      <div class="leg"><span class="dot-leg blue"></span>Route path</div>
+      <div class="leg"><span class="dot-leg teal"></span>Green corridor</div>
+      <div class="leg"><span class="dot-leg green"></span>Signal green</div>
+      <div class="leg"><span class="dot-leg orange"></span>Incident</div>
+      <div class="leg"><span class="dot-leg driver"></span>Driver-dispatched</div>
+    </div>
+  </div>
+</aside>
+
+<!-- ═══════════════════════════ MAIN ═══════════════════════════ -->
+<main class="main">
+  <!-- Top weather / active info bar -->
+  <div class="topbar">
+    <span class="wx-display" id="wxDisplay">☀️ Clear</span>
+    <span class="sep">|</span>
+    <span id="activeAmbsInfo">0 ambulances active</span>
+    <span class="sep">|</span>
+    <span id="activeIncInfo">0 incidents</span>
+    <div class="topbar-right">
+      <button class="icon-btn" onclick="G.map.zoomIn()">+</button>
+      <button class="icon-btn" onclick="G.map.zoomOut()">−</button>
+      <button class="icon-btn" onclick="resetView()" title="Reset view">⌂</button>
+    </div>
+  </div>
+
+  <!-- Leaflet map -->
+  <div id="map"></div>
+
+  <!-- Metrics bar -->
+  <div class="metrics-bar">
+    <div class="metric">
+      <div class="mval" id="mRT">—</div>
+      <div class="mlabel">Avg Response Time</div>
+    </div>
+    <div class="metric">
+      <div class="mval" id="mTP">—</div>
+      <div class="mlabel">Throughput (veh/tk)</div>
+    </div>
+    <div class="metric">
+      <div class="mval" id="mWT">—</div>
+      <div class="mlabel">Avg Wait</div>
+    </div>
+    <div class="metric">
+      <div class="mval" id="mCO">—</div>
+      <div class="mlabel">CO₂ g/tick</div>
+    </div>
+    <div class="metric chart-metric">
+      <canvas id="chartRT" height="52"></canvas>
+    </div>
+    <div class="metric chart-metric">
+      <canvas id="chartTP" height="52"></canvas>
+    </div>
+  </div>
+</main>
+
+<script src="/static/js/controller.js"></script>
+</body>
+</html>
